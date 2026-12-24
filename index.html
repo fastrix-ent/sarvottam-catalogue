@@ -1,26 +1,125 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-	<title>Snake Game</title>
-	<link rel="stylesheet" href="style.css">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Sarvottam Traders</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#eef2f4;color:#14262e;font:17px/1.4 system-ui,sans-serif}
+header{background:#0f4c5c;color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
+h1{font-size:20px;margin:0}
+main{max-width:600px;margin:auto;padding:16px}
+input,button{font:inherit;min-height:46px;border-radius:8px;border:1px solid #9db0b8;padding:8px 12px}
+input{width:100%;margin-bottom:10px;background:#fff;color:#14262e}
+button{background:#fff;color:#0f4c5c;cursor:pointer}
+button.main{background:#0f4c5c;color:#fff;width:100%}
+ul{list-style:none;padding:0}
+li{display:flex;gap:8px;align-items:center;background:#fff;border-left:6px solid #e09f3e;border-radius:8px;padding:10px;margin-bottom:8px}
+li span{flex:1;overflow-wrap:anywhere}
+.del{color:#b3261e}
+#msg{color:#b3261e;min-height:1.4em}
+[hidden]{display:none!important}
+</style>
 </head>
 <body>
-	<div id="game-container">
-		<canvas id="gc" class="game-canvas" width="400" height="400"></canvas>
-	</div>
-	<div class="keys">
-	  <a class="up arr" onclick="Snake.action('up')">
-	    <i class="chevron up"></i></a>
-	  <br />
-	  <a class="left arr" onclick="Snake.action('left')">
-	    <i class="chevron left"></i></a>
-	  <a class="down arr" onclick="Snake.action('down')">
-	    <i class="chevron down"></i></a>
-	  <a class="right arr" onclick="Snake.action('right')">
-	    <i class="chevron right"></i></a>
-	</div>
-	<script type="text/javascript" src="game.js"></script>
+<header><h1>Sarvottam Traders</h1><button id="out" hidden>Log out</button></header>
+<main>
+  <p id="msg" role="alert"></p>
+  <form id="login" hidden>
+    <input id="email" type="email" placeholder="Email" autocomplete="username" required>
+    <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="main">Log in</button>
+  </form>
+  <section id="app" hidden>
+    <form id="add">
+      <input id="name" placeholder="New group name, e.g. Mixi spare parts" required>
+      <button class="main">Add group</button>
+    </form>
+    <ul id="list"></ul>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+if (!window.supabase) $('msg').textContent = 'Could not load. Check your internet and reload.';
+const db = supabase.createClient(
+  'https://xdmqglhhkyvpeyvhusik.supabase.co',
+  'sb_publishable_AmsxqMtq0TXh6FkDsxtuYA_3WIgnH3a');
+
+function say(error) {
+  $('msg').textContent = !error ? '' :
+    error.code === '23505' ? 'A group with this name already exists.' :
+    error.code === '23503' ? 'This group still has parts, so it cannot be deleted.' :
+    error.message;
+}
+
+async function load() {
+  const { data, error } = await db.from('groups').select('id,name').order('name');
+  if (error) return say(error);
+  $('list').replaceChildren(...data.map(g => {
+    const li = document.createElement('li');
+    const name = document.createElement('span');
+    name.textContent = g.name;
+    li.append(name,
+      button('Rename', async () => {
+        const n = (prompt('New name', g.name) || '').trim();
+        if (n) done(await db.from('groups').update({ name: n }).eq('id', g.id));
+      }),
+      button('Delete', async () => {
+        if (confirm('Delete group "' + g.name + '"?'))
+          done(await db.from('groups').delete().eq('id', g.id));
+      }, 'del'));
+    return li;
+  }));
+  if (!data.length) $('list').textContent = 'No groups yet. Add your first one above.';
+}
+
+function button(text, action, cls) {
+  const b = document.createElement('button');
+  b.textContent = text;
+  b.className = cls || '';
+  b.onclick = action;
+  return b;
+}
+
+function done({ error }) { say(error); if (!error) load(); }
+
+let channel;
+function show(session) {
+  $('login').hidden = !!session;
+  $('app').hidden = $('out').hidden = !session;
+  if (session && !channel) {
+    load();
+    // live updates from other phones
+    channel = db.channel('groups')
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'groups' }, load)
+      .subscribe();
+  }
+  if (!session) {
+    $('list').replaceChildren();
+    if (channel) db.removeChannel(channel);
+    channel = null;
+  }
+}
+
+$('login').onsubmit = async e => {
+  e.preventDefault();
+  say();
+  const { error } = await db.auth.signInWithPassword({ email: $('email').value.trim(), password: $('pass').value });
+  say(error);
+};
+$('add').onsubmit = async e => {
+  e.preventDefault();
+  const name = $('name').value.trim();
+  if (!name) return;
+  const result = await db.from('groups').insert({ name });
+  if (!result.error) $('name').value = '';
+  done(result);
+};
+$('out').onclick = () => db.auth.signOut();
+// setTimeout avoids a freeze when calling the database from inside this listener
+db.auth.onAuthStateChange((_, session) => setTimeout(() => show(session)));
+</script>
 </body>
 </html>
