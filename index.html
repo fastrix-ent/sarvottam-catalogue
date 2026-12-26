@@ -7,23 +7,27 @@
 <style>
 *{box-sizing:border-box}
 body{margin:0;background:#eef2f4;color:#14262e;font:17px/1.4 system-ui,sans-serif}
-header{background:#0f4c5c;color:#fff;padding:14px 16px;display:flex;justify-content:space-between;align-items:center}
-h1{font-size:20px;margin:0}
-main{max-width:600px;margin:auto;padding:16px}
-input,button{font:inherit;min-height:46px;border-radius:8px;border:1px solid #9db0b8;padding:8px 12px}
-input{width:100%;margin-bottom:10px;background:#fff;color:#14262e}
-button{background:#fff;color:#0f4c5c;cursor:pointer}
-button.main{background:#0f4c5c;color:#fff;width:100%}
-ul{list-style:none;padding:0}
-li{display:flex;gap:8px;align-items:center;background:#fff;border-left:6px solid #e09f3e;border-radius:8px;padding:10px;margin-bottom:8px}
-li span{flex:1;overflow-wrap:anywhere}
+header{background:#0f4c5c;color:#fff;padding:12px 14px;display:flex;gap:10px;align-items:center}
+h1{font-size:19px;margin:0;flex:1;overflow-wrap:anywhere}
+main{max-width:600px;margin:auto;padding:14px}
+input,textarea,button,.pick{font:inherit;min-height:46px;border-radius:8px;border:1px solid #9db0b8;padding:8px 12px;background:#fff;color:#14262e}
+input,textarea{width:100%;margin:4px 0 10px}
+button,.pick{color:#0f4c5c;cursor:pointer}
+.main{background:#0f4c5c;color:#fff;width:100%;margin-bottom:10px}
 .del{color:#b3261e}
-#msg{color:#b3261e;min-height:1.4em}
+.card{display:flex;gap:10px;background:#fff;border-radius:8px;padding:10px;margin-bottom:8px;align-items:flex-start}
+.grow{flex:1;min-width:0;overflow-wrap:anywhere;white-space:pre-wrap}
+.thumb{width:76px;height:76px;object-fit:cover;border-radius:6px;background:#dde5e8;flex:none}
+.big{width:100%;border-radius:8px;margin-bottom:8px;background:#dde5e8;min-height:120px}
+.buy{color:#b3261e}.whole{color:#1d4ed8}.sell{color:#176b32}
+.price{font-weight:700}
+.row{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+#msg{color:#b3261e;min-height:1.4em;margin:0 0 6px}
 [hidden]{display:none!important}
 </style>
 </head>
 <body>
-<header><h1>Sarvottam Traders</h1><button id="out" hidden>Log out</button></header>
+<header><button id="back" hidden>←</button><h1 id="title">Sarvottam Traders</h1><button id="out" hidden>Log out</button></header>
 <main>
   <p id="msg" role="alert"></p>
   <form id="login" hidden>
@@ -31,13 +35,7 @@ li span{flex:1;overflow-wrap:anywhere}
     <input id="pass" type="password" placeholder="Password" autocomplete="current-password" required>
     <button class="main">Log in</button>
   </form>
-  <section id="app" hidden>
-    <form id="add">
-      <input id="name" placeholder="New group name, e.g. Mixi spare parts" required>
-      <button class="main">Add group</button>
-    </form>
-    <ul id="list"></ul>
-  </section>
+  <div id="view"></div>
 </main>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script>
@@ -46,80 +44,241 @@ if (!window.supabase) $('msg').textContent = 'Could not load. Check your interne
 const db = supabase.createClient(
   'https://xdmqglhhkyvpeyvhusik.supabase.co',
   'sb_publishable_AmsxqMtq0TXh6FkDsxtuYA_3WIgnH3a');
+const store = () => db.storage.from('part-photos');
+let session, channel, timer, turn = 0;
+const urls = {};
 
-function say(error) {
-  $('msg').textContent = !error ? '' :
-    error.code === '23505' ? 'A group with this name already exists.' :
-    error.code === '23503' ? 'This group still has parts, so it cannot be deleted.' :
-    error.message;
+function el(tag, props, ...kids) {
+  const e = Object.assign(document.createElement(tag), props);
+  e.append(...kids);
+  return e;
+}
+const btn = (text, fn, cls = '') => el('button', { type: 'button', textContent: text, onclick: fn, className: cls });
+const say = text => $('msg').textContent = text || '';
+function check({ data, error }) {
+  if (!error) return data;
+  throw new Error(error.code === '23505' ? 'This name already exists.' :
+    error.code === '23503' ? 'This group still has parts, so it cannot be deleted.' : error.message);
+}
+async function run(fn) {
+  try { say(); await fn(); } catch (e) { say(e.message); }
 }
 
-async function load() {
-  const { data, error } = await db.from('groups').select('id,name').order('name');
-  if (error) return say(error);
-  $('list').replaceChildren(...data.map(g => {
-    const li = document.createElement('li');
-    const name = document.createElement('span');
-    name.textContent = g.name;
-    li.append(name,
-      button('Rename', async () => {
-        const n = (prompt('New name', g.name) || '').trim();
-        if (n) done(await db.from('groups').update({ name: n }).eq('id', g.id));
-      }),
-      button('Delete', async () => {
-        if (confirm('Delete group "' + g.name + '"?'))
-          done(await db.from('groups').delete().eq('id', g.id));
-      }, 'del'));
-    return li;
-  }));
-  if (!data.length) $('list').textContent = 'No groups yet. Add your first one above.';
+// Each photo is downloaded once, then kept on the phone
+function photo(path, cls) {
+  const img = el('img', { className: cls, alt: '' });
+  if (path) (async () => {
+    if (!urls[path]) {
+      const cache = await caches.open('photos');
+      let res = await cache.match('/photo/' + path);
+      if (!res) {
+        res = new Response(check(await store().download(path)));
+        await cache.put('/photo/' + path, res.clone());
+      }
+      urls[path] = URL.createObjectURL(await res.blob());
+    }
+    img.src = urls[path];
+  })().catch(() => img.alt = 'No photo');
+  return img;
 }
 
-function button(text, action, cls) {
-  const b = document.createElement('button');
-  b.textContent = text;
-  b.className = cls || '';
-  b.onclick = action;
-  return b;
+const money = n => n == null ? '—' : '₹' + Number(n).toLocaleString('en-IN');
+const prices = p => [['Purchase', 'purchase_price', 'buy'], ['Wholesale', 'wholesale_price', 'whole'], ['Selling', 'selling_price', 'sell']]
+  .map(([label, key, cls]) => el('div', { className: 'price ' + cls }, label + ': ' + money(p[key])));
+const cover = p => p.part_photos.find(x => x.is_cover) || p.part_photos[0];
+const getPart = async id => check(await db.from('parts').select('*,part_photos(*)').eq('id', id).single());
+
+function screen(title, back, ...kids) {
+  $('title').textContent = title;
+  $('back').hidden = back === null;
+  $('back').onclick = () => location.hash = back;
+  $('view').replaceChildren(...kids);
 }
 
-function done({ error }) { say(error); if (!error) load(); }
+async function groupsScreen(mine) {
+  const groups = check(await db.from('groups').select('*').order('name'));
+  if (mine !== turn) return;
+  const input = el('input', { placeholder: 'New group name', required: true });
+  const form = el('form', {}, input, el('button', { className: 'main', textContent: 'Add group' }));
+  form.onsubmit = e => {
+    e.preventDefault();
+    run(async () => {
+      if (!input.value.trim()) return;
+      check(await db.from('groups').insert({ name: input.value.trim() }));
+      await route();
+    });
+  };
+  screen('Sarvottam Traders', null, form, ...groups.map(g => el('div', { className: 'card' },
+    el('div', { className: 'grow', onclick: () => location.hash = 'g/' + g.id }, g.name + ' ›'),
+    btn('Rename', () => run(async () => {
+      const name = (prompt('New name', g.name) || '').trim();
+      if (name) { check(await db.from('groups').update({ name }).eq('id', g.id)); await route(); }
+    })),
+    btn('Delete', () => run(async () => {
+      if (confirm('Delete group "' + g.name + '"?')) { check(await db.from('groups').delete().eq('id', g.id)); await route(); }
+    }), 'del'))));
+}
 
-let channel;
-function show(session) {
+async function partsScreen(gid, mine) {
+  const group = check(await db.from('groups').select('name').eq('id', gid).single());
+  const parts = [];
+  for (let from = 0; ; from += 1000) {
+    const page = check(await db.from('parts').select('*,part_photos(*)').eq('group_id', gid).order('name').order('id').range(from, from + 999));
+    parts.push(...page);
+    if (page.length < 1000) break;
+  }
+  if (mine !== turn) return;
+  screen(group.name, '', btn('+ Add part', () => location.hash = 'n/' + gid, 'main'),
+    ...parts.map(p => el('div', { className: 'card', onclick: () => location.hash = 'p/' + p.id },
+      photo(cover(p)?.thumb_path, 'thumb'),
+      el('div', { className: 'grow' }, el('b', { textContent: p.name }), el('div', { textContent: p.description }), ...prices(p)))),
+    parts.length ? '' : 'No parts yet.');
+}
+
+async function detailScreen(id, mine) {
+  const p = await getPart(id);
+  if (mine !== turn) return;
+  const first = cover(p);
+  const photos = first ? [first, ...p.part_photos.filter(x => x !== first)] : [];
+  screen('Part details', 'g/' + p.group_id,
+    ...photos.map(x => photo(x.path, 'big')),
+    el('h2', { className: 'grow', textContent: p.name }),
+    el('p', { className: 'grow', textContent: p.description }),
+    ...prices(p),
+    el('div', { className: 'row' },
+      btn('Edit', () => location.hash = 'e/' + p.id),
+      btn('Delete part', () => run(async () => {
+        if (!confirm('Delete this part and its photos?')) return;
+        check(await db.from('parts').delete().eq('id', p.id));
+        if (photos.length) await store().remove(photos.flatMap(x => [x.path, x.thumb_path]));
+        location.hash = 'g/' + p.group_id;
+      }), 'del')));
+}
+
+async function shrink(file, size) {
+  const bmp = await createImageBitmap(file);
+  const scale = Math.min(1, size / Math.max(bmp.width, bmp.height));
+  const c = el('canvas', { width: Math.round(bmp.width * scale), height: Math.round(bmp.height * scale) });
+  const ctx = c.getContext('2d');
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(bmp, 0, 0, c.width, c.height);
+  return new Promise(done => c.toBlob(done, 'image/jpeg', 0.75));
+}
+
+async function formScreen(id, gid, mine) {
+  const p = id ? await getPart(id) : { group_id: gid, part_photos: [] };
+  if (mine !== turn) return;
+  let photos = [...p.part_photos], chosen = cover(p);
+  const removed = [], fields = {};
+  const list = el('div');
+  const draw = () => list.replaceChildren(...photos.map(x => el('div', { className: 'card' },
+    x.file ? el('img', { className: 'thumb', src: x.preview }) : photo(x.thumb_path, 'thumb'),
+    btn(x === chosen ? '★ Cover' : 'Make cover', () => { chosen = x; draw(); }),
+    btn('Remove', () => {
+      photos = photos.filter(y => y !== x);
+      if (x.id) removed.push(x);
+      if (chosen === x) chosen = photos[0];
+      draw();
+    }, 'del'))));
+  const picker = (text, extra) => {
+    const input = el('input', { type: 'file', accept: 'image/*', hidden: true, multiple: !!extra.multiple });
+    if (extra.capture) input.setAttribute('capture', extra.capture);
+    input.onchange = () => {
+      for (const file of input.files) photos.push({ file, preview: URL.createObjectURL(file) });
+      chosen = chosen || photos[0];
+      input.value = '';
+      draw();
+    };
+    return el('label', { className: 'pick' }, text, input);
+  };
+  const field = (key, label, tag = 'input', extra = {}) => {
+    fields[key] = el(tag, extra);
+    fields[key].value = p[key] ?? '';
+    return el('label', {}, label, fields[key]);
+  };
+  const price = { type: 'number', step: '0.01', min: '0', inputMode: 'decimal' };
+  const save = el('button', { className: 'main', textContent: 'Save part' });
+  const form = el('form', {},
+    field('name', 'Full product name', 'textarea', { required: true }),
+    field('description', 'Description', 'textarea'),
+    field('purchase_price', 'Purchase price', 'input', price),
+    field('wholesale_price', 'Wholesale price', 'input', price),
+    field('selling_price', 'Selling price', 'input', price),
+    el('div', { className: 'row' }, picker('📷 Camera', { capture: 'environment' }), picker('🖼 Gallery', { multiple: true })),
+    list, save);
+  form.onsubmit = e => {
+    e.preventDefault();
+    save.disabled = true;
+    save.textContent = 'Saving, please wait…';
+    run(async () => {
+      const row = { group_id: p.group_id, name: fields.name.value.trim(), description: fields.description.value.trim() };
+      for (const key of ['purchase_price', 'wholesale_price', 'selling_price'])
+        row[key] = fields[key].value === '' ? null : Number(fields[key].value);
+      if (p.id) check(await db.from('parts').update(row).eq('id', p.id));
+      else p.id = check(await db.from('parts').insert(row).select('id').single()).id;
+      for (const x of photos.filter(y => !y.id)) {
+        const base = p.id + '/' + crypto.randomUUID();
+        const paths = { path: base + '.jpg', thumb_path: base + '-s.jpg' };
+        check(await store().upload(paths.path, await shrink(x.file, 1280), { contentType: 'image/jpeg' }));
+        check(await store().upload(paths.thumb_path, await shrink(x.file, 320), { contentType: 'image/jpeg' }));
+        Object.assign(x, check(await db.from('part_photos').insert({ part_id: p.id, ...paths }).select().single()));
+        delete x.file;
+      }
+      for (const x of removed) {
+        check(await db.from('part_photos').delete().eq('id', x.id));
+        await store().remove([x.path, x.thumb_path]);
+      }
+      if (chosen) {
+        check(await db.from('part_photos').update({ is_cover: false }).eq('part_id', p.id));
+        check(await db.from('part_photos').update({ is_cover: true }).eq('id', chosen.id));
+      }
+      location.hash = 'p/' + p.id;
+    }).finally(() => { save.disabled = false; save.textContent = 'Save part'; });
+  };
+  draw();
+  screen(id ? 'Edit part' : 'Add part', id ? 'p/' + id : 'g/' + gid, form);
+}
+
+async function route() {
+  const mine = ++turn;
+  if (!session) return;
+  const [kind, id] = location.hash.slice(1).split('/');
+  await run(() => kind === 'g' ? partsScreen(id, mine) : kind === 'p' ? detailScreen(id, mine) :
+    kind === 'e' ? formScreen(id, null, mine) : kind === 'n' ? formScreen(null, id, mine) : groupsScreen(mine));
+}
+window.onhashchange = () => { $('view').replaceChildren(); route(); };
+
+// Live updates (not while you are typing in the part form)
+function changed() {
+  clearTimeout(timer);
+  timer = setTimeout(() => { if (!/^#[en]\//.test(location.hash)) route(); }, 700);
+}
+
+function show(next) {
+  const was = !!session;
+  session = next;
   $('login').hidden = !!session;
-  $('app').hidden = $('out').hidden = !session;
-  if (session && !channel) {
-    load();
-    // live updates from other phones
-    channel = db.channel('groups')
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'groups' }, load)
-      .subscribe();
+  $('out').hidden = !session;
+  if (session && !was) {
+    channel = db.channel('all');
+    for (const table of ['groups', 'parts', 'part_photos'])
+      channel.on('postgres_changes', { event: '*', schema: 'public', table }, changed);
+    channel.subscribe();
+    route();
   }
   if (!session) {
-    $('list').replaceChildren();
+    screen('Sarvottam Traders', null);
     if (channel) db.removeChannel(channel);
-    channel = null;
   }
 }
 
-$('login').onsubmit = async e => {
+$('login').onsubmit = e => {
   e.preventDefault();
-  say();
-  const { error } = await db.auth.signInWithPassword({ email: $('email').value.trim(), password: $('pass').value });
-  say(error);
+  run(async () => check(await db.auth.signInWithPassword({ email: $('email').value.trim(), password: $('pass').value })));
 };
-$('add').onsubmit = async e => {
-  e.preventDefault();
-  const name = $('name').value.trim();
-  if (!name) return;
-  const result = await db.from('groups').insert({ name });
-  if (!result.error) $('name').value = '';
-  done(result);
-};
-$('out').onclick = () => db.auth.signOut();
-// setTimeout avoids a freeze when calling the database from inside this listener
-db.auth.onAuthStateChange((_, session) => setTimeout(() => show(session)));
+$('out').onclick = async () => { await caches.delete('photos'); await db.auth.signOut(); location.reload(); };
+db.auth.onAuthStateChange((_, s) => setTimeout(() => show(s)));
 </script>
 </body>
 </html>
