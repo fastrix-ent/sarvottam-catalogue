@@ -217,14 +217,14 @@ async function formScreen(id, gid, mine) {
         row[key] = fields[key].value === '' ? null : Number(fields[key].value);
       if (p.id) check(await db.from('parts').update(row).eq('id', p.id));
       else p.id = check(await db.from('parts').insert(row).select('id').single()).id;
-      for (const x of photos.filter(y => !y.id)) {
+            await Promise.all(photos.filter(y => !y.id).map(async x => {
         const base = p.id + '/' + crypto.randomUUID();
         const paths = { path: base + '.jpg', thumb_path: base + '-s.jpg' };
         check(await store().upload(paths.path, await shrink(x.file, 1280), { contentType: 'image/jpeg' }));
         check(await store().upload(paths.thumb_path, await shrink(x.file, 320), { contentType: 'image/jpeg' }));
         Object.assign(x, check(await db.from('part_photos').insert({ part_id: p.id, ...paths }).select().single()));
         delete x.file;
-      }
+            }));
       for (const x of removed) {
         check(await db.from('part_photos').delete().eq('id', x.id));
         await store().remove([x.path, x.thumb_path]);
