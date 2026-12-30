@@ -109,7 +109,7 @@ async function groupsScreen(mine) {
       await route();
     });
   };
-  screen('Sarvottam Traders', null, form, ...groups.map(g => el('div', { className: 'card' },
+  screen('SMRT', null, form, ...groups.map(g => el('div', { className: 'card' },
     el('div', { className: 'grow', onclick: () => location.hash = 'g/' + g.id }, g.name + ' ›'),
     btn('Rename', () => run(async () => {
       const name = (prompt('New name', g.name) || '').trim();
@@ -269,7 +269,7 @@ function show(next) {
     route();
   }
   if (!session) {
-    screen('Sarvottam Traders', null);
+    screen('SMRT', null);
     if (channel) db.removeChannel(channel);
   }
 }
