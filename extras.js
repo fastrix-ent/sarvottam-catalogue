@@ -1,30 +1,8 @@
-// Share to WhatsApp and Move to another group
+// Share the photo to WhatsApp, and Move to another group
 async function photoFile(path) {
   const saved = await (await caches.open('photos')).match('/photo/' + path);
   const blob = saved ? await saved.blob() : check(await store().download(path));
-  const img = await createImageBitmap(blob);
-  const name = document.querySelector('#view h2').textContent;
-  const W = 1080, scale = Math.min(W / img.width, 1350 / img.height);
-  const w = img.width * scale, h = img.height * scale;
-  const c = el('canvas'), ctx = c.getContext('2d'), font = 'bold 44px system-ui, sans-serif';
-  ctx.font = font;
-  const lines = [''];
-  for (const word of name.split(/\s+/)) {
-    const test = (lines.at(-1) + ' ' + word).trim();
-    if (ctx.measureText(test).width <= W - 60) lines[lines.length - 1] = test;
-    else lines.push(word);
-  }
-  c.width = W;
-  c.height = h + lines.length * 56 + 40;
-  ctx.fillStyle = '#fff';
-  ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(img, (W - w) / 2, 0, w, h);
-  ctx.font = font;
-  ctx.fillStyle = '#10281b';
-  ctx.textAlign = 'center';
-  lines.forEach((line, i) => ctx.fillText(line, W / 2, h + 60 + i * 56, W - 40));
-  const jpg = await new Promise(done => c.toBlob(done, 'image/jpeg', 0.85));
-  return new File([jpg], 'part.jpg', { type: 'image/jpeg' });
+  return new File([await shrink(blob, 1280)], 'part.jpg', { type: 'image/jpeg' });
 }
 
 async function addExtras() {
@@ -33,17 +11,15 @@ async function addExtras() {
   const row = document.querySelector('#view .row');
   if (!row || location.hash !== '#p/' + id || $('move')) return;
 
-  // Share: photo and name only, never prices
+  // Share: the cover photo only, no name and no prices
   let file = null;
   const share = btn('Share', () => run(async () => {
-    const data = { text: p.name };
-    if (file) data.files = [file];
-    if (navigator.share && (!file || navigator.canShare?.({ files: [file] }))) {
-      await navigator.share(data).catch(e => { if (e.name !== 'AbortError') throw e; });
+    if (!file) return say('This part has no photo to share.');
+    if (navigator.canShare?.({ files: [file] })) {
+      await navigator.share({ files: [file] }).catch(e => { if (e.name !== 'AbortError') throw e; });
     } else {
-      if (file) download('part.jpg', file);
-      await navigator.clipboard.writeText(p.name);
-      say('Photo downloaded and name copied. Attach and paste them in WhatsApp.');
+      download('part.jpg', file);
+      say('Photo downloaded. Attach it in WhatsApp.');
     }
   }));
 
