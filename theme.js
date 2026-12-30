@@ -40,6 +40,10 @@ document.addEventListener('click', e => {
     document.body.append(box);
     return;
   }
+  // Square price boxes on the part screen
+document.head.append(Object.assign(document.createElement('style'), { textContent: `
+#view>.price{display:inline-flex;align-items:center;justify-content:center;width:calc(33.33% - 8px);max-width:130px;aspect-ratio:1;margin:0 8px 12px 0;padding:6px;text-align:center;word-spacing:100vw;overflow-wrap:anywhere;font-size:18px;border:2px solid currentColor;border-radius:14px;vertical-align:top}
+` }));
   // Open a group from anywhere on its card
   const card = e.target.closest('.card');
   const name = card?.firstElementChild;
