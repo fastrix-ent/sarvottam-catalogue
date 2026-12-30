@@ -2,7 +2,29 @@
 async function photoFile(path) {
   const saved = await (await caches.open('photos')).match('/photo/' + path);
   const blob = saved ? await saved.blob() : check(await store().download(path));
-  return new File([await shrink(blob, 1280)], 'part.jpg', { type: 'image/jpeg' });
+  const img = await createImageBitmap(blob);
+  const name = document.querySelector('#view h2').textContent;
+  const W = 1080, scale = Math.min(W / img.width, 1350 / img.height);
+  const w = img.width * scale, h = img.height * scale;
+  const c = el('canvas'), ctx = c.getContext('2d'), font = 'bold 44px system-ui, sans-serif';
+  ctx.font = font;
+  const lines = [''];
+  for (const word of name.split(/\s+/)) {
+    const test = (lines.at(-1) + ' ' + word).trim();
+    if (ctx.measureText(test).width <= W - 60) lines[lines.length - 1] = test;
+    else lines.push(word);
+  }
+  c.width = W;
+  c.height = h + lines.length * 56 + 40;
+  ctx.fillStyle = '#fff';
+  ctx.fillRect(0, 0, c.width, c.height);
+  ctx.drawImage(img, (W - w) / 2, 0, w, h);
+  ctx.font = font;
+  ctx.fillStyle = '#10281b';
+  ctx.textAlign = 'center';
+  lines.forEach((line, i) => ctx.fillText(line, W / 2, h + 60 + i * 56, W - 40));
+  const jpg = await new Promise(done => c.toBlob(done, 'image/jpeg', 0.85));
+  return new File([jpg], 'part.jpg', { type: 'image/jpeg' });
 }
 
 async function addExtras() {
